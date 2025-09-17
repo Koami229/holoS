@@ -1,0 +1,527 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Expert Pronostics — Auto-Fetch</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+  body{background:#f6f9fc;font-family:Inter,system-ui,Arial;margin:12px}
+  .card{border-radius:10px;box-shadow:0 8px 30px rgba(12,30,60,0.06);padding:12px;margin-bottom:12px}
+  .small-muted{color:#6c757d;font-size:.9rem}
+  .shap-bar{height:10px;border-radius:6px;display:inline-block}
+  .badge-val{font-weight:600}
+  .api-key{font-family:monospace}
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h3>Expert Pronostics — Auto-Fetch</h3>
+    <div class="small-muted">Récupère automatiquement matchs + stats + météo → génère pronostics</div>
+  </div>
+
+  <div class="row">
+    <!-- Left column -->
+    <div class="col-lg-7">
+      <div class="card">
+        <h5>Configuration APIs & Auto-fetch</h5>
+        <div class="small-muted mb-2">Colle tes clés API ci-dessous (optionnel : mode mock si vide)</div>
+
+        <div class="mb-2">
+          <label class="form-label">The Odds API Key (matchs & cotes)</label>
+          <input id="oddsApiKey" class="form-control form-control-sm api-key" placeholder="clé The Odds API..." />
+        </div>
+
+        <div class="mb-2">
+          <label class="form-label">API-Football Key (matchs détaillés, lineups, stats)</label>
+          <input id="apiFootballKey" class="form-control form-control-sm api-key" placeholder="clé API-Football..." />
+        </div>
+
+        <div class="mb-2">
+          <label class="form-label">OpenWeather Key (météo)</label>
+          <input id="owKey" class="form-control form-control-sm api-key" placeholder="clé OpenWeather..." />
+        </div>
+
+        <div class="row g-2 align-items-center mb-2">
+          <div class="col-6">
+            <label class="form-label small-muted">Sport (clé API/endpoint)</label>
+            <select id="autoSport" class="form-select form-select-sm">
+              <option value="soccer">Football (soccer)</option>
+              <option value="basketball_nba">Basketball (NBA)</option>
+              <option value="tennis_atp">Tennis (ATP)</option>
+            </select>
+          </div>
+          <div class="col-6">
+            <label class="form-label small-muted">Intervalle auto-refresh (s)</label>
+            <input id="refreshInterval" type="number" min="10" value="60" class="form-control form-control-sm"/>
+          </div>
+        </div>
+
+        <div class="d-flex gap-2">
+          <button id="btnStartAuto" class="btn btn-success btn-sm">Activer Auto-Fetch</button>
+          <button id="btnStopAuto" class="btn btn-outline-danger btn-sm" disabled>Stop</button>
+          <button id="btnFetchNow" class="btn btn-outline-primary btn-sm">Fetch maintenant</button>
+        </div>
+
+        <div class="mt-2 small-muted">Dernière récupération : <span id="lastFetch">—</span></div>
+      </div>
+
+      <div class="card">
+        <h5>Import CSV (optionnel)</h5>
+        <div class="mb-2 small-muted">Format minimal : match_date,league,home,away,importance</div>
+        <div class="d-flex gap-2 mb-2">
+          <input id="fileInput" type="file" accept=".csv" class="form-control form-control-sm"/>
+          <button id="btnImportCSV" class="btn btn-sm btn-primary">Importer CSV</button>
+        </div>
+        <textarea id="csvArea" rows="4" class="form-control mb-2" placeholder="Ou colle ton CSV ici..."></textarea>
+      </div>
+
+      <div class="card" id="predCard" style="display:none;">
+        <h5>Pronostics automatiques</h5>
+        <div id="predictionsList"></div>
+      </div>
+
+      <div class="card" id="detailCard" style="display:none;">
+        <h6>Détail & explication</h6>
+        <div id="detailInfo" class="monos"></div>
+        <div id="explainBars"></div>
+      </div>
+    </div>
+
+    <!-- Right column -->
+    <div class="col-lg-5">
+      <div class="card">
+        <h5>Paramètres & Poids (prototype)</h5>
+        <div class="small-muted mb-2">Ajuste l'importance relative des sources</div>
+        <div class="mb-2"><label>Stats avancées <span id="wStatsVal">0.30</span></label><input id="wStats" type="range" min="0" max="1" step="0.01" value="0.30" class="form-range"/></div>
+        <div class="mb-2"><label>Physio joueurs <span id="wPhysioVal">0.18</span></label><input id="wPhysio" type="range" min="0" max="1" step="0.01" value="0.18" class="form-range"/></div>
+        <div class="mb-2"><label>Dynamiques équipe <span id="wDynVal">0.15</span></label><input id="wDyn" type="range" min="0" max="1" step="0.01" value="0.15" class="form-range"/></div>
+        <div class="mb-2"><label>Blessures <span id="wInjVal">0.12</span></label><input id="wInj" type="range" min="0" max="1" step="0.01" value="0.12" class="form-range"/></div>
+        <div class="mb-2"><label>Météo <span id="wWeatherVal">0.05</span></label><input id="wWeather" type="range" min="0" max="1" step="0.01" value="0.05" class="form-range"/></div>
+        <div class="mb-2"><label>Enjeu <span id="wImpVal">0.10</span></label><input id="wImp" type="range" min="0" max="1" step="0.01" value="0.10" class="form-range"/></div>
+      </div>
+
+      <div class="card">
+        <h5>Logs & état</h5>
+        <div class="small-muted">Mode : <strong id="modeLabel">MOCK (pas de clé)</strong></div>
+        <pre id="logBox" style="height:260px;overflow:auto;background:#0f1724;color:#d1d5db;padding:8px;border-radius:6px;">Logs démarrés...</pre>
+      </div>
+    </div>
+  </div>
+
+  <footer class="mt-2 small-muted">Prototype — remplace les mocks par appels réels aux APIs si tu veux production. Respecte les limites et conditions d'utilisation de chaque fournisseur.</footer>
+</div>
+
+<script>
+/* =========================
+   Auto-Fetch site — single file
+   - Fournis tes API keys dans le UI
+   - Start auto-fetch pour récupérer matchs et features
+   - Mode mock si aucune clé fournie
+   - Remplace les fetchMock* par vraies implémentations si tu veux
+   ========================= */
+
+let AUTO_INTERVAL = null;
+let LAST_FETCH = null;
+let MATCHES = [];      // matches with metadata
+let PREDICTIONS = [];  // predictions produced
+const logBox = document.getElementById('logBox');
+const predCard = document.getElementById('predCard');
+const detailCard = document.getElementById('detailCard');
+
+function log(msg){
+  const t = new Date().toISOString().slice(11,19);
+  logBox.textContent = `[${t}] ${msg}\n` + logBox.textContent;
+}
+
+// ---------- util ----------
+function uid(){ return Math.random().toString(36).slice(2,9); }
+function sig(x){ return 1/(1+Math.exp(-x)); }
+function fmtPct(x){ return (x*100).toFixed(1)+'%'; }
+function sleep(ms){ return new Promise(r=>setTimeout(r,ms)); }
+
+// ---------- API wrappers (to replace/mock) ----------
+async function fetchMatchesFromOddsApi(apiKey, sportKey='soccer'){
+  // The Odds API endpoint example (v4): https://the-odds-api.com
+  // This function tries The Odds API and converts to our internal match format.
+  if (!apiKey) return null;
+  try{
+    const url = `https://api.the-odds-api.com/v4/sports/${sportKey}/odds/?regions=eu&markets=h2h&oddsFormat=decimal&dateFormat=iso&apiKey=${apiKey}`;
+    const resp = await fetch(url);
+    if (!resp.ok) {
+      log(`TheOddsAPI erreur ${resp.status}`);
+      return null;
+    }
+    const data = await resp.json();
+    // map to our minimal match object
+    const matches = data.map(m => ({
+      id: m.id || uid(),
+      date: (m.commence_time||'').slice(0,10),
+      league: m.sport_nice || m.sport_key || 'unknown',
+      home: m.home_team,
+      away: m.away_team,
+      importance: 0.5,
+      meta: m
+    }));
+    log(`TheOddsAPI: ${matches.length} matchs récupérés.`);
+    return matches;
+  } catch(e){
+    log('Erreur fetchMatchesFromOddsApi: ' + e.message);
+    return null;
+  }
+}
+
+async function fetchMatchesFromApiFootball(apiKey, sport='soccer'){
+  // API-Football (example) — endpoint & auth differ selon fournisseur.
+  // For demo, show a placeholder; replace with your provider's endpoint.
+  if (!apiKey) return null;
+  try{
+    // Example API-Football schedule endpoint (requires key & host headers) — adjust to your plan.
+    // This demo uses a simple placeholder and will likely need adaptation.
+    const today = new Date().toISOString().slice(0,10);
+    const url = `https://v3.football.api-sports.io/fixtures?date=${today}`;
+    const resp = await fetch(url, { headers: { 'x-apisports-key': apiKey }});
+    if (!resp.ok) { log('API-Football erreur ' + resp.status); return null; }
+    const json = await resp.json();
+    const matches = (json.response || []).map(item => {
+      const f = item.fixture || item;
+      const teams = item.teams || {};
+      return {
+        id: String(item.fixture?.id || uid()),
+        date: (f.date||'').slice(0,10),
+        league: item.league?.name || 'league',
+        home: teams.home?.name || 'home',
+        away: teams.away?.name || 'away',
+        importance: 0.6,
+        meta: item
+      };
+    });
+    log(`API-Football: ${matches.length} fixtures récupérés.`);
+    return matches;
+  } catch(e){
+    log('Erreur fetchMatchesFromApiFootball: ' + e.message);
+    return null;
+  }
+}
+
+async function fetchWeatherForMatch(openWeatherKey, match){
+  // OpenWeather one-call by city or lat/lon; here we try to use match.meta. (Mock fallback)
+  if (!openWeatherKey) return null;
+  try{
+    // If match.meta contains venue coords, use them — otherwise return null to fallback to mock
+    const coords = match.meta?.location?.coordinates || null;
+    if (!coords) return null;
+    const [lat,lng] = coords;
+    const url = `https://api.openweathermap.org/data/2.5/weather?lat=${lat}&lon=${lng}&appid=${openWeatherKey}&units=metric`;
+    const resp = await fetch(url);
+    if (!resp.ok) { log('OpenWeather erreur ' + resp.status); return null; }
+    const data = await resp.json();
+    // return simplified weather
+    return { temp: data.main?.temp, wind: data.wind?.speed, rain: (data.rain?.['1h']||0) };
+  } catch(e){
+    log('Erreur fetchWeatherForMatch: ' + e.message);
+    return null;
+  }
+}
+
+// ---------- Mock data providers (si pas de clé) ----------
+async function fetchMatchesMock(sportKey){
+  // Lightweight realistic mock for immediate demo
+  await sleep(200); // simulate latency
+  const today = new Date(); const d = today.toISOString().slice(0,10);
+  const sample = [
+    { id: 'm1_'+uid(), date: d, league: 'Ligue 1', home: 'PSG', away: 'Lyon', importance:0.9 },
+    { id: 'm2_'+uid(), date: d, league: 'Premier League', home: 'Man City', away: 'Arsenal', importance:0.95 },
+    { id: 'm3_'+uid(), date: d, league: 'Serie A', home: 'Juventus', away: 'Inter', importance:0.8 },
+    { id: 'm4_'+uid(), date: d, league: 'Bundesliga', home: 'Bayern', away: 'Dortmund', importance:0.9 }
+  ];
+  log(`MOCK: ${sample.length} matchs générés.`);
+  return sample;
+}
+
+async function fetchAdvancedStatsMock(match){
+  await sleep(80);
+  // return structure similar to earlier prototype
+  const rand = ()=> 0.4 + Math.random()*0.6;
+  return {
+    home: { xG_per90: rand()*1.8, xGA_per90: rand()*1.2, pressing: rand(), possession: 0.45 + Math.random()*0.2, attackEfficiency: rand()},
+    away: { xG_per90: rand()*1.6, xGA_per90: rand()*1.3, pressing: rand(), possession: 0.40 + Math.random()*0.2, attackEfficiency: rand()}
+  };
+}
+
+async function fetchPlayerPhysioMock(match){
+  await sleep(60);
+  return {
+    home: { avgFitness: 0.8 + Math.random()*0.2, fatigue: Math.random()*0.25 },
+    away: { avgFitness: 0.7 + Math.random()*0.25, fatigue: Math.random()*0.3 }
+  };
+}
+async function fetchInjuriesMock(match){
+  await sleep(40);
+  return { homeImpact: Math.random()*0.5, awayImpact: Math.random()*0.5, details: [] };
+}
+async function fetchHead2HeadMock(match){
+  await sleep(40);
+  return {h2hAdv: (Math.random()-0.5)*0.6};
+}
+async function fetchWeatherMock(match){
+  await sleep(30);
+  return { temp: 15 + Math.round(Math.random()*10), wind: Math.round(Math.random()*10), rain: Math.round(Math.random()*6) };
+}
+
+// ---------- Feature builder (same logic as prototype) ----------
+async function buildFeatures(match, ctx){
+  // ctx may include advancedStats, physio, injuries, weather, h2h
+  const adv = ctx.adv;
+  const physio = ctx.physio;
+  const inj = ctx.inj;
+  const weather = ctx.weather;
+  const h2h = ctx.h2h;
+
+  const statAdv_home = (adv.home.xG_per90 * adv.home.attackEfficiency) - (adv.away.xGA_per90 * (1+adv.away.pressing*0.2));
+  const statAdv_away = (adv.away.xG_per90 * adv.away.attackEfficiency) - (adv.home.xGA_per90 * (1+adv.home.pressing*0.2));
+
+  const dyn_home = adv.home.attackEfficiency * adv.home.possession * (1 - physio.home.fatigue);
+  const dyn_away = adv.away.attackEfficiency * adv.away.possession * (1 - physio.away.fatigue);
+
+  const physio_score_home = physio.home.avgFitness - physio.home.fatigue;
+  const physio_score_away = physio.away.avgFitness - physio.away.fatigue;
+
+  const inj_home = -inj.homeImpact;
+  const inj_away = -inj.awayImpact;
+
+  const weatherImpact = - ( (weather.wind||0)/20 + (weather.rain||0)/40 ); // negative reduces attack
+
+  const h2hAdv = h2h.h2hAdv || 0;
+
+  return {
+    statDiff: statAdv_home - statAdv_away,
+    dynDiff: dyn_home - dyn_away,
+    physioDiff: physio_score_home - physio_score_away,
+    injDiff: inj_home - inj_away,
+    weatherImpact: weatherImpact,
+    h2hAdv: h2hAdv,
+    importance: match.importance || 0.5
+  };
+}
+
+// ---------- Model (interpretable) ----------
+function scoreFromFeatures(features){
+  const w = {
+    stats: parseFloat(document.getElementById('wStats').value),
+    physio: parseFloat(document.getElementById('wPhysio').value),
+    dyn: parseFloat(document.getElementById('wDyn').value),
+    inj: parseFloat(document.getElementById('wInj').value),
+    weather: parseFloat(document.getElementById('wWeather').value),
+    imp: parseFloat(document.getElementById('wImp').value)
+  };
+  const sumW = Object.values(w).reduce((s,v)=>s+v,0) || 1;
+  for (const k in w) w[k] /= sumW;
+
+  const f_stat = Math.tanh(features.statDiff * 0.6);
+  const f_dyn = Math.tanh(features.dynDiff * 0.6);
+  const f_phys = Math.tanh(features.physioDiff * 1.5);
+  const f_inj = Math.tanh(features.injDiff * 2.0);
+  const f_weather = Math.tanh(features.weatherImpact * 2.5);
+  const f_h2h = Math.tanh(features.h2hAdv * 2.0);
+  const f_imp = features.importance * 1.0;
+
+  const linear =
+    w.stats * (0.6*f_stat + 0.4*f_h2h) +
+    w.physio * f_phys +
+    w.dyn * f_dyn +
+    w.inj * f_inj +
+    w.weather * f_weather +
+    w.imp * (0.5 * f_imp);
+
+  const rawScore = linear;
+  const probHome = sig( rawScore * 1.8 );
+  const probClamped = Math.min(0.98, Math.max(0.02, probHome));
+
+  const contribs = {
+    stats: w.stats * (0.6*f_stat + 0.4*f_h2h),
+    physio: w.physio * f_phys,
+    dyn: w.dyn * f_dyn,
+    inj: w.inj * f_inj,
+    weather: w.weather * f_weather,
+    importance: w.imp * (0.5 * f_imp)
+  };
+  return {prob:probClamped, rawScore, contribs};
+}
+
+// ---------- Main pipeline for one fetch -->
+async function pipelineFetchAndPredict(){
+  const oddsKey = document.getElementById('oddsApiKey').value.trim();
+  const apiFootKey = document.getElementById('apiFootballKey').value.trim();
+  const owKey = document.getElementById('owKey').value.trim();
+  const sport = document.getElementById('autoSport').value;
+  // mode detection
+  const mode = (oddsKey||apiFootKey) ? 'REAL' : 'MOCK';
+  document.getElementById('modeLabel').textContent = mode + (oddsKey ? ' (odds)' : '') + (apiFootKey ? ' (api-football)' : '');
+
+  // fetch matches (pref first API-Football then TheOdds then mock)
+  let matches = null;
+  if (apiFootKey) {
+    matches = await fetchMatchesFromApiFootball(apiFootKey, sport).catch(()=>null);
+  }
+  if ((!matches || matches.length===0) && oddsKey) {
+    matches = await fetchMatchesFromOddsApi(oddsKey, sport).catch(()=>null);
+  }
+  if (!matches || matches.length===0) {
+    matches = await fetchMatchesMock(sport);
+  }
+
+  MATCHES = matches;
+  log(`Matches obtenus: ${MATCHES.length}`);
+  LAST_FETCH = new Date();
+  document.getElementById('lastFetch').textContent = LAST_FETCH.toLocaleString();
+
+  // For each match fetch advanced data then predict
+  PREDICTIONS = [];
+  for (const m of MATCHES){
+    try{
+      // parallel: advanced stats, physio, injuries, h2h, weather
+      let adv, physio, inj, h2h, weather;
+      if (apiFootKey){
+        // TODO: replace with real API-Football endpoints: statistics, lineups, players, injuries
+        // Example placeholders: fetch("/proxy/football/stats?fixtureId=...") etc.
+        // For now fallback to mock if not implemented
+        adv = await fetchAdvancedStatsMock(m);
+        physio = await fetchPlayerPhysioMock(m);
+        inj = await fetchInjuriesMock(m);
+        h2h = await fetchHead2HeadMock(m);
+        weather = owKey ? await fetchWeatherForMatch(owKey,m) : await fetchWeatherMock(m);
+      } else if (oddsKey){
+        adv = await fetchAdvancedStatsMock(m);
+        physio = await fetchPlayerPhysioMock(m);
+        inj = await fetchInjuriesMock(m);
+        h2h = await fetchHead2HeadMock(m);
+        weather = owKey ? await fetchWeatherForMatch(owKey,m) : await fetchWeatherMock(m);
+      } else {
+        adv = await fetchAdvancedStatsMock(m);
+        physio = await fetchPlayerPhysioMock(m);
+        inj = await fetchInjuriesMock(m);
+        h2h = await fetchHead2HeadMock(m);
+        weather = await fetchWeatherMock(m);
+      }
+
+      const features = await buildFeatures(m, {adv,physio,inj,h2h,weather});
+      const model = scoreFromFeatures(features);
+      PREDICTIONS.push({
+        matchId: m.id, date: m.date, league: m.league, home: m.home, away: m.away,
+        features, contribs: model.contribs, probHome: model.prob, rawScore: model.rawScore, meta: m.meta||{}
+      });
+      log(`Predicted ${m.home} v ${m.away} -> ${fmtPct(model.prob)}`);
+    } catch(e){
+      log('Erreur pipeline pour match ' + m.id + ' : ' + e.message);
+    }
+  }
+
+  renderPredictions();
+}
+
+// ---------- render ----------
+function renderPredictions(){
+  const cont = document.getElementById('predictionsList');
+  if (!PREDICTIONS.length){ predCard.style.display = 'none'; cont.innerHTML=''; return; }
+  predCard.style.display = 'block';
+  cont.innerHTML = PREDICTIONS.map(p => {
+    const edge = p.probHome - 0.50;
+    const badge = `<div class="badge ${edge>0.08?'bg-success':'bg-secondary'}">${fmtPct(p.probHome)}</div>`;
+    return `<div class="p-2 mb-2" style="border-radius:8px;border:1px solid #eef5ff;cursor:pointer" data-id="${p.matchId}">
+      <div class="d-flex justify-content-between">
+        <div><strong>${p.home}</strong> vs <strong>${p.away}</strong><div class="small-muted">${p.league} · ${p.date}</div></div>
+        <div class="text-end">${badge}<div class="small-muted mt-1">Edge ≈ ${fmtPct(edge)}</div></div>
+      </div></div>`;
+  }).join('');
+  document.querySelectorAll('#predictionsList [data-id]').forEach(el=>{
+    el.onclick = ()=> showDetail(el.getAttribute('data-id'));
+  });
+}
+
+// ---------- show detail ----------
+function showDetail(id){
+  const p = PREDICTIONS.find(x=>x.matchId===id); if(!p) return;
+  detailCard.style.display = 'block';
+  document.getElementById('detailInfo').textContent = `${p.date} · ${p.league}\n${p.home} vs ${p.away}\nProb victoire domicile: ${fmtPct(p.probHome)}\nScore brut: ${p.rawScore.toFixed(3)}`;
+  const explain = document.getElementById('explainBars');
+  const keys = Object.keys(p.contribs);
+  const maxAbs = Math.max(...keys.map(k=>Math.abs(p.contribs[k])), 0.0001);
+  explain.innerHTML = keys.map(k=>{
+    const v = p.contribs[k];
+    const w = Math.round(Math.abs(v)/maxAbs * 100);
+    const color = v>=0 ? '#0d6efd' : '#ff6b6b';
+    return `<div class="d-flex align-items-center mb-2">
+      <div style="width:120px" class="small-muted text-capitalize">${k}</div>
+      <div style="flex:1; margin:0 8px; background:#eef6ff; height:14px; border-radius:8px; position:relative;">
+        <div class="shap-bar" style="width:${w}%; background:${color};"></div>
+      </div>
+      <div style="width:60px; text-align:right">${p.contribs[k].toFixed(3)}</div>
+    </div>`;
+  }).join('');
+}
+
+// ---------- auto fetch control ----------
+document.getElementById('btnStartAuto').onclick = ()=>{
+  const interval = Math.max(10, parseInt(document.getElementById('refreshInterval').value||60))*1000;
+  document.getElementById('btnStartAuto').disabled = true;
+  document.getElementById('btnStopAuto').disabled = false;
+  pipelineFetchAndPredict(); // immediate
+  AUTO_INTERVAL = setInterval(()=> pipelineFetchAndPredict(), interval);
+  log('Auto-Fetch démarré (interval: ' + (interval/1000) + 's)');
+};
+
+document.getElementById('btnStopAuto').onclick = ()=>{
+  if (AUTO_INTERVAL) clearInterval(AUTO_INTERVAL);
+  AUTO_INTERVAL = null;
+  document.getElementById('btnStartAuto').disabled = false;
+  document.getElementById('btnStopAuto').disabled = true;
+  log('Auto-Fetch stoppé.');
+};
+
+document.getElementById('btnFetchNow').onclick = ()=> pipelineFetchAndPredict();
+
+// ---------- CSV import ----------
+document.getElementById('fileInput').addEventListener('change', async (e)=>{
+  const f = e.target.files[0];
+  if (!f) return;
+  const text = await f.text();
+  document.getElementById('csvArea').value = text;
+});
+
+document.getElementById('btnImportCSV').onclick = ()=>{
+  const txt = document.getElementById('csvArea').value.trim();
+  if (!txt) return alert('Colle un CSV.');
+  const lines = txt.split(/\r?\n/).map(l=>l.trim()).filter(l=>l);
+  const hdr = lines.shift().split(',').map(h=>h.trim());
+  const arr = lines.map(l=>{
+    const parts = l.split(',').map(p=>p.trim());
+    const obj = {};
+    hdr.forEach((h,i)=> obj[h]=parts[i]??'');
+    return { id: uid(), date: obj.match_date, league: obj.league||'league', home: obj.home||'home', away: obj.away||'away', importance: parseFloat(obj.importance)||0.5 };
+  });
+  MATCHES = arr;
+  log(`CSV importé: ${MATCHES.length} matches`);
+  // optionally run pipeline on these matches (use mocks for advanced features)
+  pipelineFetchAndPredict();
+};
+
+// initialize display values for sliders
+['wStats','wPhysio','wDyn','wInj','wWeather','wImp'].forEach(id=>{
+  const el = document.getElementById(id), lab = document.getElementById(id+'Val');
+  el.oninput = ()=> lab.textContent = parseFloat(el.value).toFixed(2);
+});
+
+// initial mock run for demo
+log('UI prêt. Si aucune clé API fournie, le site fonctionne en mode MOCK.');
+// optional: start a first fetch in mock mode
+// pipelineFetchAndPredict();
+
+</script>
+
+<!-- Bootstrap JS -->
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
